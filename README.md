@@ -1,99 +1,249 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# poc-nestjs-bull-k8s-queues
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+> A scalable, distributed job processing pipeline built with NestJS v10 and Bull Queue backed by Redis, packaged with Docker and orchestrated on Kubernetes via Helm with horizontal multi-replica worker concurrency.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+**Inception (First Commit):** `2025-01-08` • **Batch / Horizon:** `Batch 2024–2025` • **Architecture Domain:** `Asynchronous Queueing / Cloud Native`
 
-## Description
+---
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## 📌 Architecture & Overview
 
-## Project setup
+`nestjs-bull-k8s` is an architectural proof-of-concept demonstrating how to decouple computationally intensive, long-running background tasks (such as media transcoding) from client-facing HTTP ingestion APIs. The application uses `@nestjs/bull` (built on top of Redis Streams / sorted sets via Bull) to offload tasks to an asynchronous queue, containerizes the runtime with Docker, and orchestrates a 5-replica worker pool on Kubernetes using Helm.
 
-```bash
-$ pnpm install
+```
+                             +-------------------------------------------------------------+
+                             |                     Kubernetes Cluster                      |
+                             |                                                             |
+                             |   +-----------------------------------------------------+   |
+                             |   |        Service: nestjs-bull-redis-master            |   |
+                             |   |                     (Port: 6379)                    |   |
+                             |   +--------------------------+--------------------------+   |
+                             |                              ^                              |
+                             |                              | (Bull Queue: 'transcode')    |
+                             |                              v                              |
+                             |   +-----------------------------------------------------+   |
+                             |   |          Deployment: nestjs-bull (5 Replicas)        |   |
+                             |   |                                                     |   |
+                             |   |   +-----------------+         +-----------------+   |   |
+                             |   |   | Pod 1 (App+Work)|         | Pod 2 (App+Work)|   |   |
+                             |   |   +-----------------+         +-----------------+   |   |
+                             |   |   +-----------------+         +-----------------+   |   |
+                             |   |   | Pod 3 (App+Work)|         | Pod 4 (App+Work)|   |   |
+                             |   |   +-----------------+         +-----------------+   |   |
+                             |   |   +-----------------+                               |   |
+                             |   |   | Pod 5 (App+Work)|                               |   |
+                             |   |   +-----------------+                               |   |
+                             |   +--------------------------+--------------------------+   |
+                             |                              ^                              |
+                             |                              | NodePort :3000               |
+                             |   +--------------------------+--------------------------+   |
+                             |   |               Service: nestjs-bull                  |   |
+                             |   +-----------------------------------------------------+   |
+                             +------------------------------+------------------------------+
+                                                            ^
+                                                            | HTTP POST /transcode
+                                                            |
+                                                   [ External Client ]
 ```
 
-## Compile and run the project
+### Context & Design Motivation
+
+* **Context:** Architectural demonstration of asynchronous task offloading, containerized deployment, and cloud-native orchestration. It evaluates how NestJS handles distributed background job processing when deployed across multiple Kubernetes pod replicas competing for jobs on a single Redis master.
+* **Key Patterns:**
+  * **Producer-Consumer Pattern:** The HTTP controller acts as a producer that quickly writes jobs to Redis and immediately returns an HTTP 201 response, while consumer processors asynchronously handle queue events.
+  * **Competing Consumers:** All running pod replicas connect to the same Redis `transcode` queue. Bull coordinates atomic job locks using Redis Lua scripts, ensuring each job is executed by exactly one worker.
+  * **Cloud-Native Packaging:** Declarative deployment via Helm v3 with Bitnami Redis subchart dependency (`redis-20.7.0`), supporting seamless local Minikube orchestration.
+
+---
+
+## 🛠 Tech Stack
+
+* **Runtime & Framework:** Node.js (>= 20), TypeScript 5.7, NestJS 10.4 (`@nestjs/core`, `@nestjs/common`, `@nestjs/config`, `@nestjs/platform-express`)
+* **Queue & Cache Broker:** `@nestjs/bull` 10.2.3, `bull` 4.16.5, Redis 7 (via Bitnami Redis Helm chart `20.7.0` for Kubernetes; official `redis:latest` for Docker Compose)
+* **Containerization & Orchestration:** Docker (multi-stage Alpine Linux with pnpm), Kubernetes, Helm v3, Minikube
+* **Package Management & Tooling:** pnpm, Jest 29.7, Supertest 7.0, ESLint 8.57, Prettier 3.4
+
+---
+
+## ✨ Features & Endpoints
+
+* **Non-Blocking Job Ingestion:** Immediate HTTP acknowledgment upon job dispatching without blocking the Node.js event loop.
+* **Simulated Long-Running Tasks:** Consumer worker processes tasks with simulated processing delay (2000ms) and structured timestamped logging.
+* **Horizontal Scaling:** Deployment pre-configured with 5 pod replicas to validate competing consumer behavior and load distribution.
+* **Multi-Stage Docker Packaging:** Minimal Docker Alpine image separating build dependencies from production runtime via `pnpm`.
+* **Helm Chart Orchestration:** Bundled Helm chart managing both application deployment, service definition, and Redis dependency.
+
+### Key API Routes & Queue Interfaces
+
+| Method / Protocol | Route / Queue Name | Handler | Description |
+|---|---|---|---|
+| `POST` | `/transcode` | `AppController.transcode()` | Ingests a transcoding request and pushes `{ fileName: './file.mp3' }` to the queue. |
+| `BULL QUEUE` | `transcode` | `TranscodeConsumer.transcode()` | Consumes jobs from Redis, simulates 2-second processing delay, and logs completion. |
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+* Node.js `>= 20.x`
+* pnpm `>= 9.x`
+* Docker & Docker Compose
+* Minikube & `kubectl` (for Kubernetes deployment)
+* Helm v3 (for Helm chart deployment)
+
+---
+
+### Local Development Workflow
+
+#### 1. Clone & Install Dependencies
 
 ```bash
-# development
-$ pnpm run start
+git clone https://github.com/fabogit/poc-nestjs-bull-k8s-queues.git
+cd poc-nestjs-bull-k8s-queues
 
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+# Install project dependencies
+pnpm install
 ```
 
-## Run tests
+#### 2. Configure Environment
+
+Create a `.env` file in the root directory:
+
+```env
+PORT=3000
+REDIS_HOST=localhost
+REDIS_PORT=6379
+```
+
+#### 3. Start Redis via Docker Compose
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+docker compose up -d
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Verify that Redis is healthy and listening on port `6379`:
 
 ```bash
-$ pnpm install -g mau
-$ mau deploy
+docker compose ps
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+#### 4. Run the Application
 
-## Resources
+```bash
+# Start in watch/development mode
+pnpm run start:dev
 
-Check out a few resources that may come in handy when working with NestJS:
+# Or production build & start
+pnpm run build
+pnpm run start:prod
+```
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+#### 5. Dispatch a Test Job
 
-## Support
+Send a `POST` request to `/transcode`:
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+```bash
+curl -X POST http://localhost:3000/transcode
+```
 
-## Stay in touch
+Observe console output from `TranscodeConsumer`:
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+```text
+[TranscodeConsumer] Transcoding message: 1
+[TranscodeConsumer] Object: { "fileName": "./file.mp3" }
+[TranscodeConsumer] Transcoding complete for job: 1
+```
 
-## License
+---
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+### Kubernetes Deployment via Helm
+
+The repository includes a ready-to-deploy Helm chart in `k8s/nestjs-bull` configured with a Bitnami Redis dependency.
+
+#### 1. Start Local Cluster (Minikube)
+
+```bash
+minikube start --driver=docker
+```
+
+#### 2. Build and Tag Container Image
+
+Build the multi-stage Docker image:
+
+```bash
+docker build -t fabodhub/nestjs-bull:latest .
+
+# If using Minikube's built-in Docker daemon directly:
+# eval $(minikube docker-env)
+# docker build -t fabodhub/nestjs-bull:latest .
+```
+
+#### 3. Update Helm Dependencies
+
+Fetch and update the Bitnami Redis chart dependency:
+
+```bash
+cd k8s/nestjs-bull
+helm dependency update
+```
+
+#### 4. Install Helm Release
+
+Deploy the application and Redis into the Kubernetes cluster:
+
+```bash
+helm install nestjs-bull .
+```
+
+#### 5. Verify Pods and Services
+
+```bash
+kubectl get pods
+# Expected: 5 nestjs-bull replicas + 1 nestjs-bull-redis-master pod
+
+kubectl get services
+```
+
+#### 6. Access the Application via NodePort
+
+Retrieve the allocated NodePort or use Minikube's service tunnel:
+
+```bash
+# Option A: Minikube Service URL
+minikube service nestjs-bull --url
+
+# Option B: Direct curl using Minikube IP and NodePort
+MINIKUBE_IP=$(minikube ip)
+NODE_PORT=$(kubectl get service nestjs-bull -o jsonpath='{.spec.ports[0].nodePort}')
+curl -X POST http://${MINIKUBE_IP}:${NODE_PORT}/transcode
+```
+
+#### 7. Stream Pod Logs
+
+Monitor job processing across all 5 replicas:
+
+```bash
+kubectl logs -l app=nestjs-bull --follow --max-log-requests=10
+```
+
+---
+
+### Running Tests
+
+```bash
+# Unit tests
+pnpm run test
+
+# End-to-end (e2e) tests
+pnpm run test:e2e
+
+# Test coverage
+pnpm run test:cov
+```
+
+---
+
+## 📄 License & Author
+
+Developed by [@fabogit](https://github.com/fabogit).
