@@ -52,7 +52,7 @@
     }
   },
   "license": "UNLICENSED",
-  "name": "nestjs-bull",
+  "name": "poc-nestjs-bull-k8s-queues",
   "private": true,
   "scripts": {
     "build": "nest build",
