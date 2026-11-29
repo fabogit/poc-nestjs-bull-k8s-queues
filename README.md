@@ -1,4 +1,4 @@
-# poc-nestjs-bull-k8s-queues
+# nestjs-bull-k8s-queues
 
 > A scalable, distributed job processing pipeline built with NestJS v10 and Bull Queue backed by Redis, packaged with Docker and orchestrated on Kubernetes via Helm with horizontal multi-replica worker concurrency.
 
@@ -8,7 +8,7 @@
 
 ## 📌 Architecture & Overview
 
-`nestjs-bull-k8s` is an architectural proof-of-concept demonstrating how to decouple computationally intensive, long-running background tasks (such as media transcoding) from client-facing HTTP ingestion APIs. The application uses `@nestjs/bull` (built on top of Redis Streams / sorted sets via Bull) to offload tasks to an asynchronous queue, containerizes the runtime with Docker, and orchestrates a 5-replica worker pool on Kubernetes using Helm.
+`nestjs-bull-k8s-queues` is an architectural proof-of-concept demonstrating how to decouple computationally intensive, long-running background tasks (such as media transcoding) from client-facing HTTP ingestion APIs. The application uses `@nestjs/bull` (built on top of Redis Streams / sorted sets via Bull) to offload tasks to an asynchronous queue, containerizes the runtime with Docker, and orchestrates a 5-replica worker pool on Kubernetes using Helm.
 
 ```
                              +-------------------------------------------------------------+
